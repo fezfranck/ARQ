@@ -2,7 +2,7 @@
   "meta": {
     "version": "2.0.0",
     "createdAt": "2026-10-27T01:02:03.777Z",
-    "lastModified": "2026-11-02T15:20:50.290Z"
+    "lastModified": "2026-12-12T13:37:50.343Z"
   },
   "settings": {
     "studioName": "Estudio Anabella Zalazar | Arquitectura",
@@ -233,6 +233,15 @@
     }
   ],
   "media": [
+    {
+      "id": "med_1797082670340_0",
+      "name": "png-transparent-philco-hd-logo-thumbnail.png",
+      "url": "data:image/png;base64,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",
+      "type": "image/png",
+      "size": 1685,
+      "alt": "png-transparent-philco-hd-logo-thumbnail.png",
+      "createdAt": "2026-12-12T13:37:50.342Z"
+    },
     {
       "id": "med_1793631544064_0",
       "name": "AlternativaA31x1_p5w300h0.jpg",
