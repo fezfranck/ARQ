@@ -374,7 +374,7 @@
             card.className = 'project-card';
             card.innerHTML = `
               <div class="project-card-image">
-                <img src="${rp.cover || '/static/img/proyecto1.png'}" alt="${rp.title}">
+                <img src="${rp.cover || (rp.gallery && rp.gallery[0]) || '/static/img/proyecto1.png'}" alt="${rp.title}">
                 <span class="project-badge-cat">${rp.category || 'Arquitectura'}</span>
               </div>
               <div class="project-card-info">

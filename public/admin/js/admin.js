@@ -1132,7 +1132,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 ${projects.map(p => `
                   <tr>
                     <td>
-                      <img src="${p.cover || 'static/img/proyecto1.png'}" style="width: 60px; height: 42px; object-fit: cover; border-radius: 4px;" alt="">
+                      <img src="${p.cover || (p.gallery && p.gallery[0]) || 'static/img/proyecto1.png'}" style="width: 60px; height: 42px; object-fit: cover; border-radius: 4px;" alt="">
                     </td>
                     <td>
                       <strong>${escapeHtml(p.title)}</strong>
@@ -1219,9 +1219,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         </div>
 
         <div class="admin-form-group">
-          <label class="admin-form-label">URL Imagen de Portada *</label>
+          <label class="admin-form-label">URL Imagen de Portada</label>
+          <p style="font-size: 0.8rem; color: var(--admin-text-muted); margin-bottom: 0.5rem;">Si la dejás vacía, se usa la primera foto de la galería.</p>
           <div style="display: flex; gap: 0.5rem;">
-            <input type="text" id="pCover" class="admin-input" required placeholder="static/img/... o data:image/..." value="${escapeHtml(project?.cover || 'static/img/proyecto1.png')}">
+            <input type="text" id="pCover" class="admin-input" placeholder="Vacío = primera foto de la galería" value="${escapeHtml(project?.cover || '')}">
             <button type="button" class="btn-action-sm" id="btnPickCoverMedia">Elegir de Medios</button>
           </div>
         </div>

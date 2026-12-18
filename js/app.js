@@ -220,7 +220,7 @@ document.addEventListener('DOMContentLoaded', () => {
       card.className = 'project-card';
       card.dataset.category = (p.category || '').toLowerCase();
       
-      const cover = p.cover || '/static/img/proyecto1.png';
+      const cover = p.cover || (p.gallery && p.gallery[0]) || '/static/img/proyecto1.png';
       const year = p.year ? `<span>📅 ${escapeHtml(p.year)}</span>` : '';
       const surface = p.surface ? `<span>📐 ${escapeHtml(p.surface)}</span>` : '';
       const location = p.location ? `<span>📍 ${escapeHtml(p.location)}</span>` : '';
