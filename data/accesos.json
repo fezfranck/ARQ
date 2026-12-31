@@ -5,11 +5,11 @@
       "name": "Anabella Zalazar",
       "username": "admin@anabellazalazararquitecta.com.ar",
       "createdAt": "2026-12-31T14:26:50.729Z",
-      "updatedAt": "2026-12-31T14:27:10.604Z",
+      "updatedAt": "2026-12-31T14:31:31.466Z",
       "iterations": 600000,
-      "salt": "Hx3RPDTYiE+c3DFOyE6lKg==",
-      "iv": "KYDY56cc1oXMdXAD",
-      "sealed": "vGMK8s93ZPzWXP5d5Hy/1e8P9+IILXaJt9rpRifIhAnvC+6IlIEL86COoPLBh8Twxb83onP6s1jmwOitJj/csVgn607ypyrrjpGJT4wwuGuhyePGH7vrf2p7RrXtTHTuNu9mN3tqvAeLCHmuDQ=="
+      "salt": "lam0sKBZQJqQrfPGM8qx9w==",
+      "iv": "cCX0HVYklnJbZVoa",
+      "sealed": "I65tJ/Q0WYopICkd2gU091ENyplDOuHMxLhdUF6hub8ysUHuPRnWad22xqm9/SBZBL4WTm/nxnP9c0V1XPDLSepj4JrLXjSmjqLNWHrJnvaCDxiPSwd9MwtYNYE6rYiLDa8CntB/TEtGcI59GA=="
     }
   ]
 }
