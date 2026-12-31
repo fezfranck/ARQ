@@ -157,8 +157,8 @@ document.addEventListener('DOMContentLoaded', async () => {
        Usuarios del panel (GitHub Pages, sin servidor)
        data/accesos.json es PÚBLICO: guarda el token cifrado con la clave de
        cada usuario (PBKDF2 + AES-GCM). Cualquiera puede descargarlo e intentar
-       adivinar la clave sin límite de intentos, por eso las claves las genera
-       el panel al azar (~99 bits) y no se permite elegirlas.
+       adivinar la clave sin límite de intentos. Por eso el panel ofrece claves
+       al azar (~99 bits) y exige un mínimo a las elegidas a mano.
        ------------------------------------------------------------------------ */
     ACCESS_API: 'https://api.github.com/repos/fezfranck/ARQ/contents/data/accesos.json',
     KDF_ITERATIONS: 600000,
@@ -173,8 +173,29 @@ document.addEventListener('DOMContentLoaded', async () => {
       return out.match(/.{4}/g).join('-');
     },
 
-    async deriveKey(password, salt, iterations) {
-      const clean = password.toLowerCase().replace(/[^a-z0-9]/g, '');
+    // Devuelve el motivo por el que una clave elegida a mano no sirve, o ''
+    checkCustomKey(key, username, name) {
+      if (/^(github_pat_|gh[a-z]_)/.test(key)) return 'No uses un token de GitHub como clave.';
+      if (key.length < 16) return 'La clave debe tener al menos 16 caracteres. Probá con 4 o 5 palabras sin relación entre sí.';
+      if (new Set(key.toLowerCase()).size < 8) return 'La clave repite demasiado los mismos caracteres.';
+      const plain = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      const obvious = [...plain(`${username} ${name}`).split(/[^a-z0-9]+/), 'anabella', 'zalazar', 'arquitect', 'estudio', 'password', 'contrasena', '123456', 'qwerty'];
+      const found = obvious.find(word => word.length >= 4 && plain(key).includes(word));
+      return found ? `La clave no puede incluir "${found}": es fácil de adivinar.` : '';
+    },
+
+    // Clave elegida o, si viene vacía, una generada
+    resolveKey(rawKey, username, name) {
+      const chosen = (rawKey || '').trim();
+      if (!chosen) return { key: this.generateKey(), custom: false };
+      const problem = this.checkCustomKey(chosen, username, name);
+      if (problem) throw new Error(problem);
+      return { key: chosen, custom: true };
+    },
+
+    // Las claves generadas toleran mayúsculas, espacios y guiones; las elegidas son exactas
+    async deriveKey(password, salt, iterations, custom) {
+      const clean = custom ? password.normalize('NFKC') : password.toLowerCase().replace(/[^a-z0-9]/g, '');
       const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(clean), 'PBKDF2', false, ['deriveKey']);
       return crypto.subtle.deriveKey(
         { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
@@ -182,13 +203,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       );
     },
 
-    async sealToken(token, password) {
+    async sealToken(token, password, custom) {
       const toB64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
       const salt = crypto.getRandomValues(new Uint8Array(16));
       const iv = crypto.getRandomValues(new Uint8Array(12));
-      const key = await this.deriveKey(password, salt, this.KDF_ITERATIONS);
+      const key = await this.deriveKey(password, salt, this.KDF_ITERATIONS, custom);
       const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(token));
-      return { iterations: this.KDF_ITERATIONS, salt: toB64(salt), iv: toB64(iv), sealed: toB64(sealed) };
+      return { custom, iterations: this.KDF_ITERATIONS, salt: toB64(salt), iv: toB64(iv), sealed: toB64(sealed) };
     },
 
     async unlockPanelUser(username, password) {
@@ -202,7 +223,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!account) throw new Error(wrong);
       const fromB64 = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
       try {
-        const key = await this.deriveKey(password, fromB64(account.salt), account.iterations);
+        const key = await this.deriveKey(password, fromB64(account.salt), account.iterations, account.custom);
         const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(account.iv) }, key, fromB64(account.sealed));
         return { account, token: new TextDecoder().decode(raw) };
       } catch (err) {
@@ -246,30 +267,30 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!res.ok) throw new Error(`No se pudieron guardar los usuarios (error ${res.status}).`);
     },
 
-    async createPanelUser(name, rawUsername) {
+    async createPanelUser(name, rawUsername, rawKey) {
       const username = rawUsername.trim().toLowerCase();
       if (!name.trim()) throw new Error('Ingresá el nombre de la persona.');
       if (!/^[a-z0-9._@-]{3,60}$/.test(username)) {
         throw new Error('El usuario debe tener al menos 3 caracteres: letras sin tilde, números, punto o guion.');
       }
+      const { key, custom } = this.resolveKey(rawKey, username, name);
       const { users, sha } = await this.readPanelUsers();
       if (users.some(u => u.username === username)) throw new Error('Ya existe un usuario con ese nombre.');
-      const key = this.generateKey();
       const now = new Date().toISOString();
       users.push({
         id: 'usr_' + Date.now(), name: name.trim(), username, createdAt: now, updatedAt: now,
-        ...(await this.sealToken(this.getGitHubToken(), key))
+        ...(await this.sealToken(this.getGitHubToken(), key, custom))
       });
       await this.writePanelUsers(users, sha);
       return { username, key };
     },
 
-    async resetPanelUserKey(id) {
+    async resetPanelUserKey(id, rawKey) {
       const { users, sha } = await this.readPanelUsers();
       const user = users.find(u => u.id === id);
       if (!user) throw new Error('Ese usuario ya no existe.');
-      const key = this.generateKey();
-      Object.assign(user, await this.sealToken(this.getGitHubToken(), key), { updatedAt: new Date().toISOString() });
+      const { key, custom } = this.resolveKey(rawKey, user.username, user.name);
+      Object.assign(user, await this.sealToken(this.getGitHubToken(), key, custom), { updatedAt: new Date().toISOString() });
       await this.writePanelUsers(users, sha);
       return { username: user.username, key };
     },
@@ -2502,9 +2523,13 @@ document.addEventListener('DOMContentLoaded', async () => {
             <label class="admin-form-label" for="puUsername">Usuario</label>
             <input type="text" id="puUsername" class="admin-input" placeholder="anabella" required autocomplete="off" autocapitalize="none" spellcheck="false">
           </div>
+          <div>
+            <label class="admin-form-label" for="puKey">Clave (opcional)</label>
+            <input type="text" id="puKey" class="admin-input" placeholder="Vacía = la genera el panel" autocomplete="off" autocapitalize="none" spellcheck="false">
+          </div>
           <button type="submit" class="btn-admin btn-admin-primary" style="justify-content: center;">➕ Crear usuario</button>
         </form>
-        <p style="font-size: 0.85rem; color: var(--admin-text-muted); margin-top: 1rem;">El panel genera la clave al azar y la muestra una sola vez. Los nombres y usuarios quedan visibles en el repositorio público; las claves no.</p>
+        <p style="font-size: 0.85rem; color: var(--admin-text-muted); margin-top: 1rem;">Si elegís la clave vos, usá al menos 16 caracteres: 4 o 5 palabras sin relación entre sí funcionan bien. No uses nombres, fechas ni claves de otros sitios. Los nombres y usuarios quedan visibles en el repositorio público; las claves no.</p>
       </div>
       <div class="admin-card">
         <div class="admin-card-header"><h3 class="admin-card-title">Quitarle el acceso a alguien</h3></div>
@@ -2542,11 +2567,42 @@ document.addEventListener('DOMContentLoaded', async () => {
       try {
         await action();
         await loadUsers();
+        return true;
       } catch (err) {
         showToast(err.message, 'error');
+        return false;
       } finally {
         container.querySelectorAll('button').forEach(b => b.disabled = false);
       }
+    }
+
+    function openKeyModal(user) {
+      modalTitle.textContent = `Cambiar clave: ${user.name}`;
+      modalBody.innerHTML = `
+        <form id="panelKeyForm">
+          <div class="admin-form-group">
+            <label class="admin-form-label" for="newPanelKey">Clave nueva</label>
+            <input type="text" id="newPanelKey" class="admin-input" placeholder="Vacía = la genera el panel" autocomplete="off" autocapitalize="none" spellcheck="false">
+            <p style="font-size: 0.85rem; color: var(--admin-text-muted); margin-top: 0.5rem;">Al menos 16 caracteres; distingue mayúsculas. 4 o 5 palabras sin relación entre sí funcionan bien.</p>
+          </div>
+          <p>La clave actual va a dejar de funcionar.</p>
+        </form>
+      `;
+      document.getElementById('panelKeyForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        modalSaveBtn.click();
+      });
+      openModal(async () => {
+        modalSaveBtn.disabled = true;
+        try {
+          return await run(async () => {
+            showKey(await AdminStore.resetPanelUserKey(user.id, document.getElementById('newPanelKey').value));
+            showToast('Clave cambiada', 'success');
+          });
+        } finally {
+          modalSaveBtn.disabled = false;
+        }
+      });
     }
 
     async function loadUsers() {
@@ -2564,7 +2620,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       list.innerHTML = `
         <div class="admin-table-wrapper">
           <table class="admin-table">
-            <thead><tr><th>Nombre</th><th>Usuario</th><th>Clave generada</th><th style="text-align: right;">Acciones</th></tr></thead>
+            <thead><tr><th>Nombre</th><th>Usuario</th><th>Último cambio de clave</th><th style="text-align: right;">Acciones</th></tr></thead>
             <tbody>
               ${users.map(u => `
                 <tr>
@@ -2585,11 +2641,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const user = users.find(u => u.id === btn.dataset.id);
         btn.addEventListener('click', () => {
           if (btn.classList.contains('btn-reset-user')) {
-            if (!confirm(`¿Generar una clave nueva para "${user.name}"? La clave actual va a dejar de funcionar.`)) return;
-            run(async () => {
-              showKey(await AdminStore.resetPanelUserKey(user.id));
-              showToast('Clave cambiada', 'success');
-            });
+            openKeyModal(user);
           } else {
             if (!confirm(`¿Eliminar el usuario "${user.name}"?`)) return;
             run(async () => {
@@ -2607,7 +2659,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       run(async () => {
         showKey(await AdminStore.createPanelUser(
           document.getElementById('puName').value,
-          document.getElementById('puUsername').value
+          document.getElementById('puUsername').value,
+          document.getElementById('puKey').value
         ));
         form.reset();
         showToast('Usuario creado', 'success');
