@@ -1,0 +1,15 @@
+{
+  "users": [
+    {
+      "id": "usr_1798727210730",
+      "name": "Anabella Zalazar",
+      "username": "admin@anabellazalazararquitecta.com.ar",
+      "createdAt": "2026-12-31T14:26:50.729Z",
+      "updatedAt": "2026-12-31T14:26:50.729Z",
+      "iterations": 600000,
+      "salt": "meL54KxU56vS/HHz9er6Ig==",
+      "iv": "jwsNquutfSWZl9Bb",
+      "sealed": "MzvPCdWAskFHDT/C0XiB8guCbfwDZZAsoxHDqrFAtEKfNTjsFBUyedvGxGOgWWEw7JP7OOhS4g9qxM5p6LNfurP5V4lIQudziOi97B2cYBOounr4dFpDLZOTEvInDE4dPYczUR02oNqr7ZfeQA=="
+    }
+  ]
+}
