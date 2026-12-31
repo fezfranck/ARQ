@@ -73,6 +73,11 @@ Abrir en el navegador:
 - **Página pública:** [http://localhost:3000](http://localhost:3000)
 - **Panel de control:** [http://localhost:3000/admin](http://localhost:3000/admin)
 
+### Acceso al panel en la web publicada (GitHub Pages)
+Se entra con un token de GitHub que tenga permiso *Contents: Read and write* sobre este repositorio. El token queda guardado solo en el navegador. **Nunca escribir tokens ni contraseñas en el código**: el repositorio es público.
+
+Antes de hacer commit después de usar `npm run setup-admin`, verificar que `data/db.json` no incluya la cuenta en `users`.
+
 ---
 
 ## 📁 Estructura del Repositorio

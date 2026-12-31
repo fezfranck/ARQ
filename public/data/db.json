@@ -308,14 +308,5 @@
       "createdAt": "2026-10-27T01:02:52.051Z"
     }
   ],
-  "users": [
-    {
-      "id": "usr_admin",
-      "email": "admin@anabellazalazararquitecta.com.ar",
-      "passwordHash": "31f17a8bd16467cdb0b037d9069c1083:8212f6c699a2cb5617b5bbc9f81554cdf13c927ca6386c514a1d2c7805478c0c04ed6132609cba0a87fc0c093f80d75fd9a2994e4658899289c24c9bb21c254d",
-      "name": "Anabella Zalazar",
-      "role": "admin",
-      "createdAt": "2026-10-27T01:02:03.835Z"
-    }
-  ]
+  "users": []
 }

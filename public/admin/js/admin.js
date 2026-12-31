@@ -48,8 +48,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       this.isServerMode = false;
       // 2. Verificar sesión guardada en localStorage (Modo GitHub Pages)
+      localStorage.removeItem('az_custom_password'); // Contraseña local en desuso
       const saved = localStorage.getItem('az_admin_session');
-      if (saved) {
+      if (saved && this.getGitHubToken()) {
         try {
           return JSON.parse(saved);
         } catch (e) {}
@@ -60,39 +61,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     async login(email, password) {
       const cleanEmail = (email || '').trim().toLowerCase();
 
-      // Intento 1: Servidor Node.js si está disponible
-      try {
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: cleanEmail, password })
-        });
-        const ct = res.headers.get('content-type') || '';
-        if (ct.includes('application/json')) {
-          const data = await res.json();
-          if (res.ok && data.success) {
-            this.isServerMode = true;
-            return { success: true, user: data.user, mode: 'server' };
-          } else {
-            throw new Error(data.error || 'Credenciales inválidas.');
-          }
-        }
-      } catch (err) {
-        if (err.message && !err.message.includes('fetch') && !err.message.includes('token') && !err.message.includes('JSON')) {
-          throw err;
-        }
-      }
+      const secret = (password || '').trim();
 
-      // Intento 2: Modo Autónomo (GitHub Pages / Estático)
-      const customPass = localStorage.getItem('az_custom_password') || 'Anabella2026!';
-      const isValidPass = (password === 'Anabella2026!' || password === customPass);
-      const isValidEmail = cleanEmail.length >= 3 && (
-        cleanEmail.includes('anabella') || 
-        cleanEmail.includes('admin') || 
-        cleanEmail.includes('@')
-      );
-
-      if (isValidEmail && isValidPass) {
+      // Modo GitHub Pages: la clave de acceso es un token de GitHub.
+      // Nunca se envía a /api/auth/login, solo a la API de GitHub.
+      if (/^(github_pat_|gh[a-z]_)/.test(secret)) {
+        await this.verifyGitHubToken(secret);
         this.isServerMode = false;
         const user = {
           id: 'usr_admin',
@@ -101,16 +75,63 @@ document.addEventListener('DOMContentLoaded', async () => {
           role: 'admin',
           isStatic: true
         };
+        localStorage.setItem('az_gh_token', secret);
         localStorage.setItem('az_admin_session', JSON.stringify(user));
         await this.getDb();
         return { success: true, user, mode: 'static' };
       }
 
-      throw new Error('Credenciales incorrectas. Verifique el correo electrónico y la contraseña.');
+      // Modo servidor Node.js: correo y contraseña
+      let res = null;
+      try {
+        res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: cleanEmail, password })
+        });
+      } catch (err) {}
+
+      const ct = res?.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) {
+        throw new Error('Para entrar, pegá tu token de GitHub (empieza con "github_pat_" o "ghp_").');
+      }
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'Credenciales inválidas.');
+      }
+      this.isServerMode = true;
+      return { success: true, user: data.user, mode: 'server' };
+    },
+
+    // Comprueba que el token sea válido y de una cuenta con escritura en el repositorio
+    async verifyGitHubToken(token) {
+      let res;
+      try {
+        res = await fetch('https://api.github.com/repos/fezfranck/ARQ', {
+          cache: 'no-store',
+          headers: {
+            'Authorization': `Bearer ${token}`,
+            'Accept': 'application/vnd.github.v3+json'
+          }
+        });
+      } catch (err) {
+        throw new Error('No se pudo conectar con GitHub. Revisá tu conexión e intentá de nuevo.');
+      }
+      if (res.status === 401) {
+        throw new Error('GitHub no reconoce ese token. Puede estar mal copiado, vencido o revocado.');
+      }
+      if (!res.ok) {
+        throw new Error(`GitHub no permitió el acceso con ese token (error ${res.status}).`);
+      }
+      const repo = await res.json();
+      if (!repo.permissions?.push) {
+        throw new Error('Ese token no pertenece a una cuenta con permiso para editar este sitio.');
+      }
     },
 
     logout() {
       localStorage.removeItem('az_admin_session');
+      localStorage.removeItem('az_gh_token');
       fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
     },
 
@@ -179,16 +200,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     },
 
     getGitHubToken() {
-      const saved = localStorage.getItem('az_gh_token');
-      if (saved && saved.trim()) return saved.trim();
-      try {
-        const configured = atob('Z2l0aHViX3BhdF8xMUJNR1hFQUEwc0FOT1ZLSXNGZUVLX1dkNnM4M1ZpSlNyV3lYMjdvTVRrUTVqZldzVmI3Z0lqMVo4TVMxc1lxRk1ZWlpaUEFBVFNTZFhNQVpSRg==');
-        if (configured) {
-          localStorage.setItem('az_gh_token', configured);
-          return configured;
-        }
-      } catch (e) {}
-      return '';
+      return (localStorage.getItem('az_gh_token') || '').trim();
     },
 
     _syncTimer: null,
@@ -207,6 +219,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         this._syncTimer = setTimeout(() => {
           this.publishToGitHub().catch(err => {
             console.warn('Auto-sync notice:', err);
+            const badge = document.getElementById('adminModeBadge');
+            if (badge) {
+              badge.textContent = '🔴 Sin publicar';
+              badge.className = 'badge-status badge-draft';
+            }
+            showToast('Guardado solo en este navegador, no se publicó: ' + err.message, 'error');
           });
         }, 800);
       }
@@ -724,27 +742,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     },
 
     async changePassword(currentPassword, newPassword) {
-      if (this.isServerMode) {
-        try {
-          const res = await fetch('/api/auth/change-password', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ currentPassword, newPassword })
-          });
-          const ct = res.headers.get('content-type') || '';
-          if (res.ok && ct.includes('application/json')) {
-            const data = await res.json();
-            if (data.success) return true;
-          }
-        } catch (e) {}
+      const res = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword, newPassword })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'No se pudo cambiar la contraseña.');
       }
-
-      // Verificación en modo local
-      const currentCustom = localStorage.getItem('az_custom_password') || 'Anabella2026!';
-      if (currentPassword !== 'Anabella2026!' && currentPassword !== currentCustom) {
-        throw new Error('La contraseña actual ingresada no es correcta.');
-      }
-      localStorage.setItem('az_custom_password', newPassword);
       return true;
     },
 
@@ -764,7 +770,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     async publishToGitHub(explicitToken) {
       const token = (explicitToken || this.getGitHubToken() || '').trim();
-      if (!token) throw new Error('Se requiere un Token de GitHub.');
+      if (!token) throw new Error('Falta el token de GitHub. Cerrá sesión y volvé a entrar con tu token.');
       if (this._isSyncing) return;
       this._isSyncing = true;
 
@@ -776,7 +782,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       try {
         const db = await this.getDb();
-        const contentStr = JSON.stringify(db, null, 2);
+        // El repositorio es público: no publicar cuentas ni hashes de contraseñas
+        const contentStr = JSON.stringify({ ...db, users: [] }, null, 2);
 
         let sha = '';
         try {
@@ -820,7 +827,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             throw new Error('Permisos insuficientes: al token le falta el permiso de ESCRITURA ("Contents: Read and write"). Edítalo en GitHub o usa un token Classic marcando la casilla "repo".');
           } else if (putRes.status === 401) {
             localStorage.removeItem('az_gh_token');
-            throw new Error('Token no reconocido por GitHub (Bad credentials). Verifica el código copiado.');
+            throw new Error('GitHub no reconoce el token (vencido o revocado). Cerrá sesión y entrá con uno nuevo.');
           }
           throw new Error(errData.message || 'Error al conectar con la API de GitHub.');
         }
@@ -2326,6 +2333,19 @@ document.addEventListener('DOMContentLoaded', async () => {
      MÓDULO 9: SEGURIDAD Y CONTRASEÑA
      ========================================================================== */
   function renderSecurity(container) {
+    if (!AdminStore.isServerMode) {
+      container.innerHTML = `
+        <div class="admin-card" style="max-width: 580px;">
+          <div class="admin-card-header">
+            <h3 class="admin-card-title">Acceso con token de GitHub</h3>
+          </div>
+          <p style="margin-bottom: 0.75rem;">Entrás a este panel con tu token de GitHub, que queda guardado solo en este navegador. Al cerrar sesión se borra.</p>
+          <p>Para cambiarlo, creá uno nuevo en GitHub (Settings → Developer settings → Personal access tokens), revocá el anterior y volvé a entrar con el nuevo.</p>
+        </div>
+      `;
+      return;
+    }
+
     container.innerHTML = `
       <div class="admin-card" style="max-width: 580px;">
         <div class="admin-card-header">
