@@ -27,12 +27,12 @@
 
       <form id="loginForm">
         <div class="admin-form-group">
-          <label class="admin-form-label" for="loginEmail">Correo Electrónico (opcional si usás token)</label>
-          <input type="email" id="loginEmail" name="email" class="admin-input" placeholder="tu@correo.com" autocomplete="username">
+          <label class="admin-form-label" for="loginEmail">Usuario</label>
+          <input type="text" id="loginEmail" name="email" class="admin-input" autocomplete="username" autocapitalize="none" spellcheck="false">
         </div>
 
         <div class="admin-form-group">
-          <label class="admin-form-label" for="loginPassword">Token de GitHub o contraseña</label>
+          <label class="admin-form-label" for="loginPassword">Clave</label>
           <input type="password" id="loginPassword" name="password" class="admin-input" placeholder="••••••••" required autocomplete="current-password">
         </div>
 
@@ -105,7 +105,7 @@
         </li>
         <li>
           <button class="nav-item-btn" data-tab="security">
-            <span>🔒</span> Seguridad & Clave
+            <span>🔒</span> Usuarios & Seguridad
           </button>
         </li>
       </ul>

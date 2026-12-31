@@ -74,7 +74,11 @@ Abrir en el navegador:
 - **Panel de control:** [http://localhost:3000/admin](http://localhost:3000/admin)
 
 ### Acceso al panel en la web publicada (GitHub Pages)
-Se entra con un token de GitHub que tenga permiso *Contents: Read and write* sobre este repositorio. El token queda guardado solo en el navegador. **Nunca escribir tokens ni contraseñas en el código**: el repositorio es público.
+Se entra con un token de GitHub que tenga permiso *Contents: Read and write* sobre este repositorio. El token queda guardado solo en el navegador.
+
+Desde *Usuarios & Seguridad*, quien entra con el token puede crear usuarios con clave para otras personas. `data/accesos.json` guarda el token cifrado con la clave de cada usuario; como el archivo es público, las claves siempre las genera el panel al azar. Al renovar el token hay que generar claves nuevas.
+
+ **Nunca escribir tokens ni contraseñas en el código**: el repositorio es público.
 
 Antes de hacer commit después de usar `npm run setup-admin`, verificar que `data/db.json` no incluya la cuenta en `users`.
 

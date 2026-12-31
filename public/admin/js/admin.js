@@ -71,7 +71,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const user = {
           id: 'usr_admin',
           email: cleanEmail,
-          name: 'Anabella Zalazar',
+          name: 'Administrador',
           role: 'admin',
           isStatic: true
         };
@@ -81,20 +81,42 @@ document.addEventListener('DOMContentLoaded', async () => {
         return { success: true, user, mode: 'static' };
       }
 
-      // Modo servidor Node.js: correo y contraseña
-      let res = null;
+      if (!cleanEmail || !password) {
+        throw new Error('Ingresá tu usuario y tu clave.');
+      }
+
+      // Sin servidor Node.js (GitHub Pages): usuario creado desde el panel.
+      // Se detecta antes para no enviar la clave a un sitio que no la espera.
+      let hasServer = false;
       try {
-        res = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: cleanEmail, password })
-        });
+        const probe = await fetch('/api/auth/me');
+        hasServer = (probe.headers.get('content-type') || '').includes('application/json');
       } catch (err) {}
 
-      const ct = res?.headers.get('content-type') || '';
-      if (!ct.includes('application/json')) {
-        throw new Error('Para entrar, pegá tu token de GitHub (empieza con "github_pat_" o "ghp_").');
+      if (!hasServer) {
+        const { account, token } = await this.unlockPanelUser(cleanEmail, secret);
+        try {
+          await this.verifyGitHubToken(token);
+        } catch (err) {
+          if (err.status === 401) {
+            throw new Error('Tu acceso venció o fue dado de baja. Pedile una clave nueva al administrador.');
+          }
+          throw err;
+        }
+        this.isServerMode = false;
+        const user = { id: account.id, email: account.username, name: account.name, role: 'editor', isStatic: true };
+        localStorage.setItem('az_gh_token', token);
+        localStorage.setItem('az_admin_session', JSON.stringify(user));
+        await this.getDb();
+        return { success: true, user, mode: 'static' };
       }
+
+      // Modo servidor Node.js: correo y contraseña
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: cleanEmail, password })
+      });
       const data = await res.json();
       if (!res.ok || !data.success) {
         throw new Error(data.error || 'Credenciales inválidas.');
@@ -118,7 +140,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         throw new Error('No se pudo conectar con GitHub. Revisá tu conexión e intentá de nuevo.');
       }
       if (res.status === 401) {
-        throw new Error('GitHub no reconoce ese token. Puede estar mal copiado, vencido o revocado.');
+        const err = new Error('GitHub no reconoce ese token. Puede estar mal copiado, vencido o revocado.');
+        err.status = 401;
+        throw err;
       }
       if (!res.ok) {
         throw new Error(`GitHub no permitió el acceso con ese token (error ${res.status}).`);
@@ -127,6 +151,132 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (!repo.permissions?.push) {
         throw new Error('Ese token no pertenece a una cuenta con permiso para editar este sitio.');
       }
+    },
+
+    /* ------------------------------------------------------------------------
+       Usuarios del panel (GitHub Pages, sin servidor)
+       data/accesos.json es PÚBLICO: guarda el token cifrado con la clave de
+       cada usuario (PBKDF2 + AES-GCM). Cualquiera puede descargarlo e intentar
+       adivinar la clave sin límite de intentos, por eso las claves las genera
+       el panel al azar (~99 bits) y no se permite elegirlas.
+       ------------------------------------------------------------------------ */
+    ACCESS_API: 'https://api.github.com/repos/fezfranck/ARQ/contents/data/accesos.json',
+    KDF_ITERATIONS: 600000,
+
+    generateKey() {
+      const chars = 'abcdefghjkmnpqrstuvwxyz23456789'; // Sin caracteres confundibles
+      let out = '';
+      while (out.length < 20) {
+        const [byte] = crypto.getRandomValues(new Uint8Array(1));
+        if (byte < 248) out += chars[byte % chars.length]; // 248 = 31 * 8, evita sesgo
+      }
+      return out.match(/.{4}/g).join('-');
+    },
+
+    async deriveKey(password, salt, iterations) {
+      const clean = password.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(clean), 'PBKDF2', false, ['deriveKey']);
+      return crypto.subtle.deriveKey(
+        { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
+        base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
+      );
+    },
+
+    async sealToken(token, password) {
+      const toB64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const key = await this.deriveKey(password, salt, this.KDF_ITERATIONS);
+      const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(token));
+      return { iterations: this.KDF_ITERATIONS, salt: toB64(salt), iv: toB64(iv), sealed: toB64(sealed) };
+    },
+
+    async unlockPanelUser(username, password) {
+      const res = await fetch('/data/accesos.json', { cache: 'no-cache' }).catch(() => null);
+      if (!res || (!res.ok && res.status !== 404)) {
+        throw new Error('No se pudo comprobar el usuario. Revisá tu conexión e intentá de nuevo.');
+      }
+      const users = res.ok ? (await res.json()).users || [] : [];
+      const account = users.find(u => u.username === username);
+      const wrong = 'Usuario o clave incorrectos. Si la clave es nueva, esperá un par de minutos e intentá otra vez.';
+      if (!account) throw new Error(wrong);
+      const fromB64 = b64 => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+      try {
+        const key = await this.deriveKey(password, fromB64(account.salt), account.iterations);
+        const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(account.iv) }, key, fromB64(account.sealed));
+        return { account, token: new TextDecoder().decode(raw) };
+      } catch (err) {
+        throw new Error(wrong);
+      }
+    },
+
+    // Lee la lista directo del repositorio (GitHub Pages tarda en actualizarse)
+    async readPanelUsers() {
+      const res = await fetch(this.ACCESS_API, {
+        cache: 'no-store',
+        headers: { 'Authorization': `Bearer ${this.getGitHubToken()}`, 'Accept': 'application/vnd.github.v3+json' }
+      });
+      if (res.status === 404) return { users: [], sha: null };
+      if (!res.ok) throw new Error(`No se pudo leer la lista de usuarios (error ${res.status}).`);
+      const file = await res.json();
+      const json = new TextDecoder().decode(Uint8Array.from(atob(file.content.replace(/\s/g, '')), c => c.charCodeAt(0)));
+      return { users: JSON.parse(json).users || [], sha: file.sha };
+    },
+
+    async writePanelUsers(users, sha) {
+      const bytes = new TextEncoder().encode(JSON.stringify({ users }, null, 2) + '\n');
+      let binary = '';
+      bytes.forEach(b => binary += String.fromCharCode(b));
+      const res = await fetch(this.ACCESS_API, {
+        method: 'PUT',
+        headers: {
+          'Authorization': `Bearer ${this.getGitHubToken()}`,
+          'Accept': 'application/vnd.github.v3+json',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          message: 'chore(accesos): actualizar usuarios del panel',
+          content: btoa(binary),
+          branch: 'main',
+          ...(sha ? { sha } : {})
+        })
+      });
+      if (res.status === 409) throw new Error('La lista cambió mientras guardabas. Intentá de nuevo.');
+      if (res.status === 403) throw new Error('Tu token no tiene permiso para guardar (Contents: Read and write).');
+      if (!res.ok) throw new Error(`No se pudieron guardar los usuarios (error ${res.status}).`);
+    },
+
+    async createPanelUser(name, rawUsername) {
+      const username = rawUsername.trim().toLowerCase();
+      if (!name.trim()) throw new Error('Ingresá el nombre de la persona.');
+      if (!/^[a-z0-9._@-]{3,60}$/.test(username)) {
+        throw new Error('El usuario debe tener al menos 3 caracteres: letras sin tilde, números, punto o guion.');
+      }
+      const { users, sha } = await this.readPanelUsers();
+      if (users.some(u => u.username === username)) throw new Error('Ya existe un usuario con ese nombre.');
+      const key = this.generateKey();
+      const now = new Date().toISOString();
+      users.push({
+        id: 'usr_' + Date.now(), name: name.trim(), username, createdAt: now, updatedAt: now,
+        ...(await this.sealToken(this.getGitHubToken(), key))
+      });
+      await this.writePanelUsers(users, sha);
+      return { username, key };
+    },
+
+    async resetPanelUserKey(id) {
+      const { users, sha } = await this.readPanelUsers();
+      const user = users.find(u => u.id === id);
+      if (!user) throw new Error('Ese usuario ya no existe.');
+      const key = this.generateKey();
+      Object.assign(user, await this.sealToken(this.getGitHubToken(), key), { updatedAt: new Date().toISOString() });
+      await this.writePanelUsers(users, sha);
+      return { username: user.username, key };
+    },
+
+    async deletePanelUser(id) {
+      const { users, sha } = await this.readPanelUsers();
+      await this.writePanelUsers(users.filter(u => u.id !== id), sha);
     },
 
     logout() {
@@ -827,7 +977,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             throw new Error('Permisos insuficientes: al token le falta el permiso de ESCRITURA ("Contents: Read and write"). Edítalo en GitHub o usa un token Classic marcando la casilla "repo".');
           } else if (putRes.status === 401) {
             localStorage.removeItem('az_gh_token');
-            throw new Error('GitHub no reconoce el token (vencido o revocado). Cerrá sesión y entrá con uno nuevo.');
+            throw new Error('GitHub no reconoce el token (vencido o revocado). Cerrá sesión y entrá con uno nuevo, o pedile una clave nueva al administrador.');
           }
           throw new Error(errData.message || 'Error al conectar con la API de GitHub.');
         }
@@ -1010,7 +1160,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         renderInquiries(area);
         break;
       case 'security':
-        topbarTitle.textContent = 'Seguridad & Contraseña';
+        topbarTitle.textContent = 'Usuarios & Seguridad';
         renderSecurity(area);
         break;
     }
@@ -2332,17 +2482,153 @@ document.addEventListener('DOMContentLoaded', async () => {
   /* ==========================================================================
      MÓDULO 9: SEGURIDAD Y CONTRASEÑA
      ========================================================================== */
-  function renderSecurity(container) {
-    if (!AdminStore.isServerMode) {
-      container.innerHTML = `
-        <div class="admin-card" style="max-width: 580px;">
-          <div class="admin-card-header">
-            <h3 class="admin-card-title">Acceso con token de GitHub</h3>
+  function renderPanelUsers(container) {
+    container.innerHTML = `
+      <div class="admin-card">
+        <div class="admin-card-header">
+          <div>
+            <h3 class="admin-card-title">Usuarios del panel</h3>
+            <p style="font-size: 0.88rem; color: var(--admin-text-muted);">Personas que pueden entrar con usuario y clave para editar la web.</p>
           </div>
-          <p style="margin-bottom: 0.75rem;">Entrás a este panel con tu token de GitHub, que queda guardado solo en este navegador. Al cerrar sesión se borra.</p>
-          <p>Para cambiarlo, creá uno nuevo en GitHub (Settings → Developer settings → Personal access tokens), revocá el anterior y volvé a entrar con el nuevo.</p>
+        </div>
+        <div id="panelUserKey" style="display: none; padding: 1.25rem; margin-bottom: 1.5rem; background: #E8F5E9; border: 1px solid #C8E6C9; border-radius: 8px;"></div>
+        <div id="panelUserList" style="margin-bottom: 1.5rem;">Cargando usuarios...</div>
+        <form id="panelUserForm" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; align-items: end;">
+          <div>
+            <label class="admin-form-label" for="puName">Nombre</label>
+            <input type="text" id="puName" class="admin-input" placeholder="Anabella Zalazar" required autocomplete="off">
+          </div>
+          <div>
+            <label class="admin-form-label" for="puUsername">Usuario</label>
+            <input type="text" id="puUsername" class="admin-input" placeholder="anabella" required autocomplete="off" autocapitalize="none" spellcheck="false">
+          </div>
+          <button type="submit" class="btn-admin btn-admin-primary" style="justify-content: center;">➕ Crear usuario</button>
+        </form>
+        <p style="font-size: 0.85rem; color: var(--admin-text-muted); margin-top: 1rem;">El panel genera la clave al azar y la muestra una sola vez. Los nombres y usuarios quedan visibles en el repositorio público; las claves no.</p>
+      </div>
+      <div class="admin-card">
+        <div class="admin-card-header"><h3 class="admin-card-title">Quitarle el acceso a alguien</h3></div>
+        <p>Cambiar la clave o eliminar el usuario impide nuevos ingresos con la clave anterior, pero no cierra una sesión ya abierta. Para cortar el acceso por completo, borrá además el token en GitHub (Settings → Developer settings → Personal access tokens), entrá con uno nuevo y generá claves nuevas para los demás usuarios. Lo mismo cuando el token venza.</p>
+      </div>
+    `;
+
+    const list = document.getElementById('panelUserList');
+    const keyBox = document.getElementById('panelUserKey');
+    const form = document.getElementById('panelUserForm');
+
+    function showKey({ username, key }) {
+      keyBox.style.display = 'block';
+      keyBox.innerHTML = `
+        <p style="margin-bottom: 0.5rem;"><strong>Copiá estos datos ahora: la clave no se vuelve a mostrar.</strong></p>
+        <p>Usuario: <code>${escapeHtml(username)}</code></p>
+        <p style="margin-bottom: 0.75rem;">Clave: <code style="font-size: 1.1rem;">${escapeHtml(key)}</code></p>
+        <button type="button" class="btn-action-sm" id="btnCopyPanelKey">Copiar datos</button>
+        <p style="font-size: 0.85rem; margin-top: 0.75rem;">Empieza a funcionar en un par de minutos, cuando se actualice la web.</p>
+      `;
+      document.getElementById('btnCopyPanelKey').addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(`Panel: ${location.origin}/admin/\nUsuario: ${username}\nClave: ${key}`);
+          showToast('Datos copiados', 'success');
+        } catch (err) {
+          showToast('No se pudo copiar. Seleccioná la clave y copiala a mano.', 'error');
+        }
+      });
+    }
+
+    // Ejecuta una acción con los botones bloqueados para evitar dobles envíos
+    async function run(action) {
+      const buttons = container.querySelectorAll('button');
+      buttons.forEach(b => b.disabled = true);
+      try {
+        await action();
+        await loadUsers();
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        container.querySelectorAll('button').forEach(b => b.disabled = false);
+      }
+    }
+
+    async function loadUsers() {
+      let users;
+      try {
+        ({ users } = await AdminStore.readPanelUsers());
+      } catch (err) {
+        list.textContent = err.message;
+        return;
+      }
+      if (!users.length) {
+        list.textContent = 'Todavía no hay usuarios creados.';
+        return;
+      }
+      list.innerHTML = `
+        <div class="admin-table-wrapper">
+          <table class="admin-table">
+            <thead><tr><th>Nombre</th><th>Usuario</th><th>Clave generada</th><th style="text-align: right;">Acciones</th></tr></thead>
+            <tbody>
+              ${users.map(u => `
+                <tr>
+                  <td><strong>${escapeHtml(u.name)}</strong></td>
+                  <td>${escapeHtml(u.username)}</td>
+                  <td>${new Date(u.updatedAt).toLocaleDateString('es-AR')}</td>
+                  <td style="text-align: right;">
+                    <button type="button" class="btn-action-sm btn-reset-user" data-id="${escapeHtml(u.id)}">Cambiar clave</button>
+                    <button type="button" class="btn-action-sm btn-action-danger btn-delete-user" data-id="${escapeHtml(u.id)}">Eliminar</button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
         </div>
       `;
+      list.querySelectorAll('button').forEach(btn => {
+        const user = users.find(u => u.id === btn.dataset.id);
+        btn.addEventListener('click', () => {
+          if (btn.classList.contains('btn-reset-user')) {
+            if (!confirm(`¿Generar una clave nueva para "${user.name}"? La clave actual va a dejar de funcionar.`)) return;
+            run(async () => {
+              showKey(await AdminStore.resetPanelUserKey(user.id));
+              showToast('Clave cambiada', 'success');
+            });
+          } else {
+            if (!confirm(`¿Eliminar el usuario "${user.name}"?`)) return;
+            run(async () => {
+              await AdminStore.deletePanelUser(user.id);
+              keyBox.style.display = 'none';
+              showToast('Usuario eliminado', 'success');
+            });
+          }
+        });
+      });
+    }
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      run(async () => {
+        showKey(await AdminStore.createPanelUser(
+          document.getElementById('puName').value,
+          document.getElementById('puUsername').value
+        ));
+        form.reset();
+        showToast('Usuario creado', 'success');
+      });
+    });
+
+    loadUsers();
+  }
+
+  function renderSecurity(container) {
+    if (!AdminStore.isServerMode) {
+      if (currentUser?.role === 'editor') {
+        container.innerHTML = `
+          <div class="admin-card" style="max-width: 580px;">
+            <div class="admin-card-header"><h3 class="admin-card-title">Tu acceso</h3></div>
+            <p>Entraste como <strong>${escapeHtml(currentUser.name)}</strong> (usuario: ${escapeHtml(currentUser.email)}). Si necesitás cambiar tu clave, pedile una nueva al administrador.</p>
+          </div>
+        `;
+      } else {
+        renderPanelUsers(container);
+      }
       return;
     }
 
