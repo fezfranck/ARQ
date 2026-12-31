@@ -117,27 +117,35 @@ document.addEventListener('DOMContentLoaded', async () => {
     async getDb() {
       if (this.db) return this.db;
 
-      // Buscar en localStorage primero
-      const cached = localStorage.getItem('az_db_cache');
-      if (cached) {
-        try {
-          this.db = JSON.parse(cached);
-          return this.db;
-        } catch (e) {}
-      }
+      // Copia local del navegador
+      const modifiedAt = (db) => Date.parse(db?.meta?.lastModified) || 0;
+      let cachedDb = null;
+      try {
+        cachedDb = JSON.parse(localStorage.getItem('az_db_cache'));
+      } catch (e) {}
 
-      // Intentar cargar data/db.json
+      // Cargar data/db.json y quedarse con la versión más reciente, para no
+      // volver a publicar datos viejos guardados en este navegador
       const paths = ['data/db.json', '/data/db.json', '../data/db.json'];
       for (const p of paths) {
         try {
-          const res = await fetch(p);
+          const res = await fetch(p, { cache: 'no-cache' });
           const ct = res.headers.get('content-type') || '';
           if (res.ok && (ct.includes('application/json') || p.endsWith('.json'))) {
-            this.db = await res.json();
-            localStorage.setItem('az_db_cache', JSON.stringify(this.db));
+            const published = await res.json();
+            if (cachedDb && modifiedAt(cachedDb) > modifiedAt(published)) break;
+            this.db = published;
+            try {
+              localStorage.setItem('az_db_cache', JSON.stringify(published));
+            } catch (e) {}
             return this.db;
           }
         } catch (e) {}
+      }
+
+      if (cachedDb) {
+        this.db = cachedDb;
+        return this.db;
       }
 
       // Fallback mínimo seguro

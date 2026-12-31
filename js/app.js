@@ -51,7 +51,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   async function loadSiteData() {
-    let localApplied = false;
+    let localModified = null; // Fecha de la copia local (null = no hay copia)
 
     // 1. Verificar si hay cambios guardados localmente desde el Panel Admin
     const localDb = localStorage.getItem('az_db_cache');
@@ -60,7 +60,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const parsed = JSON.parse(localDb);
         if (parsed && (parsed.projects || parsed.settings)) {
           applyDataFromDb(parsed);
-          localApplied = true;
+          localModified = getLastModified(parsed);
         }
       } catch (e) {}
     }
@@ -77,21 +77,26 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (err) {}
 
     // 3. Respaldo estático: Cargar data/db.json (para GitHub Pages)
-    // Solo si NO se aplicaron modificaciones locales previas
-    if (!localApplied) {
-      try {
-        let staticRes = await fetch('/data/db.json');
-        if (!staticRes.ok) {
-          staticRes = await fetch('data/db.json');
-        }
-        if (staticRes.ok) {
-          const parsed = await staticRes.json();
+    // La copia local solo se conserva si es más nueva que lo publicado
+    // (cambios del panel que GitHub Pages todavía no desplegó)
+    try {
+      let staticRes = await fetch('/data/db.json', { cache: 'no-cache' });
+      if (!staticRes.ok) {
+        staticRes = await fetch('data/db.json', { cache: 'no-cache' });
+      }
+      if (staticRes.ok) {
+        const parsed = await staticRes.json();
+        if (localModified === null || getLastModified(parsed) >= localModified) {
           applyDataFromDb(parsed);
         }
-      } catch (err) {
-        console.warn('Cargando con contenido estático predeterminado:', err);
       }
+    } catch (err) {
+      console.warn('Cargando con contenido estático predeterminado:', err);
     }
+  }
+
+  function getLastModified(db) {
+    return Date.parse(db?.meta?.lastModified) || 0;
   }
 
   function applyDataFromDb(db) {

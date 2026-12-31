@@ -258,6 +258,7 @@
       slug = decodeURIComponent(slug).trim();
 
       let project = null;
+      let localModified = 0;
       let related = [];
       let waNumber = '5493425110000';
 
@@ -266,6 +267,7 @@
       if (localDbStr) {
         try {
           const db = JSON.parse(localDbStr);
+          localModified = Date.parse(db.meta?.lastModified) || 0;
           if (db.settings && db.settings.whatsapp) {
             waNumber = db.settings.whatsapp.replace(/[^0-9]/g, '');
           }
@@ -290,17 +292,18 @@
         } catch (e) {}
       }
 
-      // Estrategia C: Si sigue sin encontrarse, cargar desde data/db.json (GitHub Pages)
-      if (!project) {
+      // Estrategia C: data/db.json (GitHub Pages). Reemplaza a la copia local si es igual o más nueva
+      if (!project || localDbStr) {
         try {
-          let staticRes = await fetch('/data/db.json');
-          if (!staticRes.ok) staticRes = await fetch('data/db.json');
+          let staticRes = await fetch('/data/db.json', { cache: 'no-cache' });
+          if (!staticRes.ok) staticRes = await fetch('data/db.json', { cache: 'no-cache' });
           if (staticRes.ok) {
             const db = await staticRes.json();
-            if (db.settings && db.settings.whatsapp) {
+            const isCurrent = !project || (Date.parse(db.meta?.lastModified) || 0) >= localModified;
+            if (isCurrent && db.settings && db.settings.whatsapp) {
               waNumber = db.settings.whatsapp.replace(/[^0-9]/g, '');
             }
-            const found = (db.projects || []).find(p => p.slug === slug || p.id === slug);
+            const found = isCurrent && (db.projects || []).find(p => p.slug === slug || p.id === slug);
             if (found) {
               project = found;
               related = (db.projects || []).filter(p => p.id !== found.id && p.published).slice(0, 3);
